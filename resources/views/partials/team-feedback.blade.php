@@ -14,7 +14,9 @@
             <select id="fb-report-target" name="reported_user_id" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
                 <option value="">Proyek ini secara keseluruhan</option>
                 @foreach ($others as $other)
-                    <option value="{{ $other->id }}">{{ $other->name }}</option>
+                    <option value="{{ $other->id }}">
+                        {{ $other->name }} ({{ $other->id === $project->owner_id ? 'Project Owner' : 'Anggota tim' }})
+                    </option>
                 @endforeach
             </select>
         </div>
@@ -36,6 +38,12 @@
         @csrf
         <h3 class="text-lg font-bold text-slate-900">Beri ulasan</h3>
 
+        @if ($project->status !== 'completed')
+            <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Ulasan dapat dikirim setelah proyek dinyatakan selesai.
+            </p>
+        @endif
+
         @if ($others->isEmpty())
             <p class="text-sm text-slate-500">Belum ada peserta lain di proyek ini yang bisa diulas.</p>
             <div class="flex justify-end">
@@ -46,7 +54,9 @@
                 <label for="fb-review-target" class="mb-1 block text-sm font-semibold text-slate-800">Ulas siapa</label>
                 <select id="fb-review-target" name="reviewee_id" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
                     @foreach ($others as $other)
-                        <option value="{{ $other->id }}">{{ $other->name }}</option>
+                        <option value="{{ $other->id }}">
+                            {{ $other->name }} ({{ $other->id === $project->owner_id ? 'Project Owner' : 'Anggota tim' }})
+                        </option>
                     @endforeach
                 </select>
             </div>
@@ -69,7 +79,10 @@
 
             <div class="flex justify-end gap-2">
                 <button type="button" onclick="this.closest('dialog').close()" class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
-                <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Kirim ulasan</button>
+                <button type="submit" @disabled($project->status !== 'completed')
+                    class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+                    Kirim ulasan
+                </button>
             </div>
         @endif
     </form>

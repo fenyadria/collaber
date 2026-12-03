@@ -6,12 +6,14 @@ use App\Models\Application;
 use App\Models\Category;
 use App\Models\Project;
 use App\Models\ProjectTask;
+use App\Models\Review;
 use App\Models\Skill;
 use App\Models\TeamMember;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -118,6 +120,13 @@ class MahasiswaController extends Controller
             ->latest()
             ->get();
 
+        $appliedProjectIds = Application::query()
+            ->where('user_id', $user->id)
+            ->whereIn('status', ['pending', 'accepted'])
+            ->pluck('project_id')
+            ->unique()
+            ->all();
+
         return view('mahasiswa.cari-proyek', [
             'user' => $user,
             'projects' => $projects,
@@ -126,6 +135,7 @@ class MahasiswaController extends Controller
             'userSkillIds' => $userSkillIds,
             'hasActiveProject' => $hasActiveProject,
             'hasCv' => $hasCv,
+            'appliedProjectIds' => $appliedProjectIds,
         ]);
     }
 
@@ -157,13 +167,14 @@ class MahasiswaController extends Controller
             return back()->with('error', 'Kamu masih tergabung dalam proyek aktif. Selesaikan proyekmu terlebih dahulu sebelum melamar proyek lain.');
         }
 
-        $alreadyApplied = Application::query()
+        $hasActiveApplication = Application::query()
             ->where('user_id', $userId)
             ->where('project_id', $project->id)
+            ->whereIn('status', ['pending', 'accepted'])
             ->exists();
 
-        if ($alreadyApplied) {
-            return back()->with('error', 'Kamu sudah pernah melamar ke proyek ini.');
+        if ($hasActiveApplication) {
+            return back()->with('error', 'Kamu sudah memiliki lamaran aktif pada proyek ini.');
         }
 
         $currentMembersCount = $project->teamMembers()->count();
@@ -201,22 +212,74 @@ class MahasiswaController extends Controller
         ]);
     }
 
-    public function timSaya(): View
+    public function batalkanLamaran(Application $application): RedirectResponse
+    {
+        if ($application->user_id !== Auth::id()) {
+            abort(403, 'Ini bukan lamaran milikmu.');
+        }
+
+        if ($application->status !== 'pending') {
+            return back()->with('error', 'Hanya lamaran yang masih berstatus menunggu yang dapat dibatalkan.');
+        }
+
+        $application->delete();
+
+        return back()->with('success', 'Lamaran berhasil dibatalkan.');
+    }
+
+    public function timSaya(Request $request, ?Project $project = null): View
     {
         $userId = Auth::id();
 
-        $membership = TeamMember::query()
-            ->with([
-                'project.owner',
-                'project.tasks.assignees',
-                'project.teamMembers.user',
-            ])
+        $completedMemberships = TeamMember::query()
+            ->with(['project.owner'])
             ->where('user_id', $userId)
-            ->orderByRaw("CASE WHEN EXISTS (SELECT 1 FROM projects WHERE projects.id = team_members.project_id AND projects.status != 'completed') THEN 0 ELSE 1 END")
+            ->whereHas('project', function ($q) {
+                $q->where('status', 'completed');
+            })
             ->latest('joined_at')
-            ->first();
+            ->get();
 
-        $project = $membership?->project;
+        $completedProjects = $completedMemberships
+            ->pluck('project')
+            ->filter()
+            ->unique('id')
+            ->values();
+
+        $isHistoryView = false;
+
+        if ($project) {
+            $membership = TeamMember::query()
+                ->with([
+                    'project.owner',
+                    'project.tasks.assignees',
+                    'project.teamMembers.user',
+                ])
+                ->where('user_id', $userId)
+                ->where('project_id', $project->id)
+                ->first();
+
+            abort_unless($membership !== null, 403, 'Kamu bukan anggota tim pada proyek ini.');
+
+            $project = $membership->project;
+            $isHistoryView = $project?->status === 'completed';
+        } else {
+            $membership = TeamMember::query()
+                ->with([
+                    'project.owner',
+                    'project.tasks.assignees',
+                    'project.teamMembers.user',
+                ])
+                ->where('user_id', $userId)
+                ->whereHas('project', function ($q) {
+                    $q->where('status', '!=', 'completed');
+                })
+                ->latest('joined_at')
+                ->first();
+
+            $project = $membership?->project;
+        }
+
         $tasks = $project?->tasks ?? collect();
         $teamMembers = $project?->teamMembers ?? collect();
 
@@ -226,6 +289,8 @@ class MahasiswaController extends Controller
             'todoTasks' => $tasks->where('status', 'todo'),
             'inProgressTasks' => $tasks->whereIn('status', ['in_progress', 'in progress']),
             'doneTasks' => $tasks->where('status', 'done'),
+            'completedProjects' => $completedProjects,
+            'isHistoryView' => $isHistoryView,
         ]);
     }
 
@@ -242,6 +307,20 @@ class MahasiswaController extends Controller
 
         if (! $isMember) {
             abort(403, 'Kamu bukan anggota tim pada proyek ini.');
+        }
+
+        if (! $task->assignees()->exists()) {
+            return back()->with('error', 'Tugas ini belum memiliki PIC. Tunggu PIC ditetapkan terlebih dahulu.');
+        }
+
+        $isAssignee = $task->assignees()->where('users.id', Auth::id())->exists();
+
+        if (! $isAssignee) {
+            return back()->with('error', 'Hanya PIC tugas ini yang dapat mengubah status tugas.');
+        }
+
+        if ($task->project?->status === 'completed') {
+            return back()->with('error', 'Proyek sudah selesai, tugas tidak dapat diubah lagi.');
         }
 
         $task->update([
@@ -267,6 +346,20 @@ class MahasiswaController extends Controller
             abort(403, 'Kamu bukan anggota tim pada proyek ini.');
         }
 
+        if (! $task->assignees()->exists()) {
+            return back()->with('error', 'Tugas ini belum memiliki PIC. Tunggu PIC ditetapkan terlebih dahulu.');
+        }
+
+        $isAssignee = $task->assignees()->where('users.id', Auth::id())->exists();
+
+        if (! $isAssignee) {
+            return back()->with('error', 'Hanya PIC tugas ini yang dapat mengunggah hasil kerja.');
+        }
+
+        if ($task->project?->status === 'completed') {
+            return back()->with('error', 'Proyek sudah selesai, tugas tidak dapat diubah lagi.');
+        }
+
         if ($task->submission_path) {
             Storage::disk('public')->delete($task->submission_path);
         }
@@ -286,24 +379,44 @@ class MahasiswaController extends Controller
         $user = Auth::user()->load(['profile', 'skills']);
         $allSkills = Skill::orderBy('name')->get();
 
+        $receivedReviews = Review::query()
+            ->with(['reviewer', 'project'])
+            ->where('reviewee_id', $user->id)
+            ->latest()
+            ->get();
+
+        $avgRating = $receivedReviews->avg('rating');
+        $reviewCount = $receivedReviews->count();
+
         return view('mahasiswa.profil-skill', [
             'user' => $user,
             'allSkills' => $allSkills,
+            'receivedReviews' => $receivedReviews,
+            'avgRating' => $avgRating,
+            'reviewCount' => $reviewCount,
         ]);
     }
 
     public function updateProfil(Request $request): RedirectResponse
     {
+        $user = Auth::user()->load('profile');
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'nim' => ['nullable', 'string', 'max:30'],
-            'phone' => ['nullable', 'string', 'max:25'],
+            'nim' => [
+                'nullable',
+                'string',
+                'max:30',
+                Rule::unique('profiles', 'nim')->ignore($user->profile?->id),
+            ],
+            'phone' => ['nullable', 'string', 'regex:/^(?:\+62|0)8[1-9][0-9]{7,11}$/'],
             'bio' => ['nullable', 'string', 'max:500'],
             'avatar' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'cv' => ['nullable', 'file', 'mimes:pdf', 'max:5120'],
+        ], [
+            'nim.unique' => 'NIM ini sudah terdaftar pada akun lain.',
+            'phone.regex' => 'Format nomor HP tidak valid (gunakan awalan 08... atau +628..., 10–14 digit).',
         ]);
-
-        $user = Auth::user()->load('profile');
 
         $user->update([
             'name' => $validated['name'],
@@ -363,8 +476,8 @@ class MahasiswaController extends Controller
         ]);
 
         Auth::user()->skills()->updateExistingPivot($skill->id, [
-            'level' => $validated['level'],
-        ]);
+            'level' => $validated['level']],
+        );
 
         return redirect()
             ->route('mahasiswa.profil-skill')

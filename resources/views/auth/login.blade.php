@@ -49,6 +49,12 @@
                     </div>
                 @endif
 
+                @if (session('success'))
+                    <div class="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-sm">
+                        {{ session('success') }}
+                    </div>
+                @endif
+
                 <form action="{{ url('/login') }}" method="POST" class="space-y-5">
                     @csrf
                     

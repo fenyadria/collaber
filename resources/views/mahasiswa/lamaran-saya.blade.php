@@ -5,6 +5,18 @@
 @section('content')
     <h2 class="text-3xl font-bold text-slate-900 tracking-tight mb-6">Lamaran Saya</h2>
 
+    @if (session('success'))
+        <div class="mb-6 p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-sm font-medium">
+            {{ session('success') }}
+        </div>
+    @endif
+
+    @if (session('error'))
+        <div class="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
+            {{ session('error') }}
+        </div>
+    @endif
+
     @php
         $status = [
             null => 'Semua',
@@ -44,6 +56,8 @@
                 <tbody class="divide-y divide-slate-100 text-sm">
                     @forelse ($applications ?? collect() as $application)
                         @php
+                            $projectModel = $application->project;
+                            $isCompletedProject = $projectModel?->status === 'completed';
                             $statusVal = $application->status ?? 'pending';
                             $badgeClass = match ($statusVal) {
                                 'accepted' => 'bg-indigo-50 text-indigo-700 font-semibold',
@@ -53,10 +67,15 @@
                         @endphp
                         <tr class="hover:bg-slate-50/50 transition">
                             <td class="py-4 px-6 font-semibold text-slate-900">
-                                {{ $application->project?->name ?? '-' }}
+                                <span>{{ $projectModel?->name ?? '-' }}</span>
+                                @if ($statusVal === 'accepted' && $isCompletedProject)
+                                    <span class="ml-2 inline-block px-2.5 py-0.5 text-[11px] font-medium rounded-full bg-slate-100 text-slate-600">
+                                        Riwayat · Selesai
+                                    </span>
+                                @endif
                             </td>
                             <td class="py-4 px-6 text-slate-500">
-                                {{ $application->project?->owner?->name ?? '-' }}
+                                {{ $projectModel?->owner?->name ?? '-' }}
                             </td>
                             <td class="py-4 px-6 text-slate-500">
                                 {{ $application->created_at?->translatedFormat('d M Y') ?? '-' }}
@@ -67,23 +86,44 @@
                                 </span>
                             </td>
                             <td class="py-4 px-6 text-right">
-                                @if ($statusVal === 'accepted')
-                                    <a href="{{ route('mahasiswa.tim-saya') }}"
-                                        class="inline-block py-2 px-4 btn-indigo-custom text-white font-medium rounded-xl text-xs transition shadow-sm">
-                                        Buka tim
-                                    </a>
-                                @else
-                                    <button type="button"
-                                        data-project="{{ $application->project?->name ?? '-' }}"
-                                        data-owner="{{ $application->project?->owner?->name ?? '-' }}"
-                                        data-date="{{ $application->created_at?->translatedFormat('d M Y') ?? '-' }}"
-                                        data-status="{{ $statusVal }}"
-                                        data-motivation="{{ $application->message ?? '-' }}"
-                                        onclick="openDetailModal(this)"
-                                        class="py-2 px-4 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium rounded-xl text-xs transition">
-                                        Lihat
-                                    </button>
-                                @endif
+                                <div class="inline-flex items-center justify-end gap-2">
+                                    @if ($statusVal === 'accepted' && $projectModel)
+                                        @if ($isCompletedProject)
+                                            <a href="{{ route('mahasiswa.tim-saya', $projectModel) }}"
+                                                class="inline-block py-2 px-4 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium rounded-xl text-xs transition">
+                                                Riwayat tim
+                                            </a>
+                                        @else
+                                            <a href="{{ route('mahasiswa.tim-saya') }}"
+                                                class="inline-block py-2 px-4 btn-indigo-custom text-white font-medium rounded-xl text-xs transition shadow-sm">
+                                                Buka tim
+                                            </a>
+                                        @endif
+                                    @else
+                                        <button type="button"
+                                            data-project="{{ $projectModel?->name ?? '-' }}"
+                                            data-owner="{{ $projectModel?->owner?->name ?? '-' }}"
+                                            data-date="{{ $application->created_at?->translatedFormat('d M Y') ?? '-' }}"
+                                            data-status="{{ $statusVal }}"
+                                            data-motivation="{{ $application->message ?? '-' }}"
+                                            onclick="openDetailModal(this)"
+                                            class="py-2 px-4 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium rounded-xl text-xs transition">
+                                            Lihat
+                                        </button>
+
+                                        @if ($statusVal === 'pending')
+                                            <form action="{{ route('mahasiswa.lamaran-saya.destroy', $application) }}" method="POST"
+                                                onsubmit="return confirm('Batalkan lamaran ini?')">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit"
+                                                    class="py-2 px-3.5 bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 font-medium rounded-xl text-xs transition">
+                                                    Batalkan
+                                                </button>
+                                            </form>
+                                        @endif
+                                    @endif
+                                </div>
                             </td>
                         </tr>
                     @empty
@@ -98,7 +138,7 @@
         </div>
     </div>
 
-    <div id="detailModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm hidden flex items-center justify-center p-4 z-50">
+    <div id="detailModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
         <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full p-6 lg:p-8">
             <h3 id="detailProject" class="text-xl font-bold text-slate-900 mb-1"></h3>
             <p id="detailMeta" class="text-xs text-slate-500 mb-5"></p>
@@ -129,11 +169,15 @@
             'Owner: ' + button.getAttribute('data-owner') + ' • Tanggal: ' + button.getAttribute('data-date');
         document.getElementById('detailStatus').innerText = button.getAttribute('data-status');
         document.getElementById('detailMotivation').innerText = button.getAttribute('data-motivation');
-        document.getElementById('detailModal').classList.remove('hidden');
+        const modal = document.getElementById('detailModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
     }
 
     function closeDetailModal() {
-        document.getElementById('detailModal').classList.add('hidden');
+        const modal = document.getElementById('detailModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
     }
 </script>
 @endpush

@@ -72,6 +72,10 @@ class TeamFeedbackController extends Controller
 
         abort_unless($participants->has($me), 403, 'Kamu bukan peserta proyek ini.');
 
+        if ($project->status !== 'completed') {
+            return back()->with('error', 'Ulasan dapat diberikan setelah proyek dinyatakan selesai.');
+        }
+
         $validator = Validator::make($request->all(), [
             'reviewee_id' => ['required', 'integer'],
             'rating' => ['required', 'integer', 'between:1,5'],

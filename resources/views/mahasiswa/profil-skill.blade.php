@@ -74,7 +74,7 @@
                 <div>
                     <span class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">No. HP</span>
                     <p class="text-sm font-medium text-slate-800 view-mode">{{ $user->profile?->phone ?: '[No. HP]' }}</p>
-                    <input type="text" name="phone" value="{{ old('phone', $user->profile?->phone) }}" placeholder="Masukkan No. HP" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 hidden edit-mode">
+                    <input type="tel" name="phone" inputmode="tel" maxlength="15" pattern="^(?:\+62|0)8[1-9][0-9]{7,11}$" value="{{ old('phone', $user->profile?->phone) }}" placeholder="08xxxxxxxxxx" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 hidden edit-mode">
                 </div>
 
                 <div>
@@ -124,10 +124,10 @@
                         </span>
 
                         <div class="hidden edit-mode flex items-center gap-2">
-                            <form action="{{ route('mahasiswa.profil-skill.skills.update', $skill) }}" method="POST" class="flex items-center gap-2">
+                            <form action="{{ route('mahasiswa.profil-skill.skills.update', $skill) }}" method="POST" class="flex items-center gap-2 skill-action-form">
                                 @csrf
                                 @method('PATCH')
-                                <select name="level" onchange="this.form.submit()" class="px-3 py-1.5 bg-slate-50 border border-slate-300 text-slate-700 text-xs rounded-lg focus:outline-none">
+                                <select name="level" onchange="saveProfileDraft(); this.form.submit()" class="px-3 py-1.5 bg-slate-50 border border-slate-300 text-slate-700 text-xs rounded-lg focus:outline-none">
                                     @foreach (['Mahir', 'Menengah', 'Pemula'] as $levelOption)
                                         <option value="{{ $levelOption }}" @selected($skill->pivot->level === $levelOption)>
                                             {{ $levelOption }}
@@ -136,7 +136,7 @@
                                 </select>
                             </form>
 
-                            <form action="{{ route('mahasiswa.profil-skill.skills.destroy', $skill) }}" method="POST">
+                            <form action="{{ route('mahasiswa.profil-skill.skills.destroy', $skill) }}" method="POST" onsubmit="saveProfileDraft()" class="skill-action-form">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit" class="px-3 py-1.5 bg-white border border-slate-300 text-red-600 hover:bg-red-50 font-medium rounded-lg text-xs transition">
@@ -151,7 +151,7 @@
             </div>
 
             <div id="add-skill-section" class="mt-4 pt-4 border-t border-slate-100 hidden">
-                <form action="{{ route('mahasiswa.profil-skill.skills.store') }}" method="POST" class="flex items-center gap-2">
+                <form action="{{ route('mahasiswa.profil-skill.skills.store') }}" method="POST" onsubmit="saveProfileDraft()" class="flex items-center gap-2 skill-action-form">
                     @csrf
                     <select name="skill_id" required class="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 text-slate-700 text-xs rounded-xl focus:outline-none">
                         <option value="">Pilih skill dari daftar</option>
@@ -170,11 +170,83 @@
                 </form>
             </div>
         </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 lg:col-span-5 mt-6">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-base font-bold text-slate-900">Reputasi & Ulasan</h3>
+                @if (($reviewCount ?? 0) > 0)
+                    <span class="px-3 py-1 bg-indigo-50 text-indigo-700 font-semibold text-xs rounded-full">
+                        ★ {{ number_format($avgRating, 1) }} / 5 ({{ $reviewCount }})
+                    </span>
+                @else
+                    <span class="text-xs text-slate-400">Belum ada ulasan</span>
+                @endif
+            </div>
+
+            <div class="divide-y divide-slate-100">
+                @forelse ($receivedReviews ?? collect() as $rev)
+                    <div class="py-3 first:pt-0 last:pb-0">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-semibold text-slate-800">
+                                {{ $rev->reviewer?->name ?? 'Pengguna' }}
+                                <span class="text-slate-400 font-normal">• {{ $rev->project?->name ?? '-' }}</span>
+                            </span>
+                            <span class="text-xs font-semibold text-amber-600">★ {{ $rev->rating }}/5</span>
+                        </div>
+                        @if ($rev->comment)
+                            <p class="text-xs text-slate-600 mt-1">{{ $rev->comment }}</p>
+                        @endif
+                    </div>
+                @empty
+                    <p class="text-xs text-slate-400">Ulasan akan muncul setelah proyek selesai dan peserta saling memberi penilaian.</p>
+                @endforelse
+            </div>
+        </div>
     </div>
 @endsection
 
 @push('scripts')
 <script>
+    const PROFILE_DRAFT_KEY = 'collaber_profile_draft_{{ auth()->id() }}';
+    const DRAFT_FIELDS = ['name', 'nim', 'phone', 'bio'];
+
+    function saveProfileDraft() {
+        const form = document.getElementById('profile-form');
+        if (!form) return;
+
+        const data = {};
+        DRAFT_FIELDS.forEach((field) => {
+            const input = form.querySelector(`[name="${field}"]`);
+            if (input) {
+                data[field] = input.value;
+            }
+        });
+
+        sessionStorage.setItem(PROFILE_DRAFT_KEY, JSON.stringify(data));
+    }
+
+    function restoreProfileDraft() {
+        const form = document.getElementById('profile-form');
+        const raw = sessionStorage.getItem(PROFILE_DRAFT_KEY);
+        if (!form || !raw) return;
+
+        try {
+            const data = JSON.parse(raw);
+            DRAFT_FIELDS.forEach((field) => {
+                const input = form.querySelector(`[name="${field}"]`);
+                if (input && typeof data[field] === 'string') {
+                    input.value = data[field];
+                }
+            });
+        } catch (e) {
+            sessionStorage.removeItem(PROFILE_DRAFT_KEY);
+        }
+    }
+
+    function clearProfileDraft() {
+        sessionStorage.removeItem(PROFILE_DRAFT_KEY);
+    }
+
     function toggleEditMode(isEdit) {
         const pageTitle = document.getElementById('page-title');
         const btnEdit = document.getElementById('btn-edit-mode');
@@ -196,6 +268,7 @@
             viewElements.forEach(el => el.classList.add('hidden'));
             editElements.forEach(el => el.classList.remove('hidden'));
         } else {
+            clearProfileDraft();
             pageTitle.innerText = "Profil dan Skill";
             btnEdit.classList.remove('hidden');
             editActions.classList.add('hidden');
@@ -208,8 +281,27 @@
         }
     }
 
-    @if ($errors->any() || session('keep_editing'))
-        document.addEventListener('DOMContentLoaded', () => toggleEditMode(true));
-    @endif
+    document.addEventListener('DOMContentLoaded', () => {
+        const profileForm = document.getElementById('profile-form');
+
+        if (profileForm) {
+            DRAFT_FIELDS.forEach((field) => {
+                const input = profileForm.querySelector(`[name="${field}"]`);
+                if (input) {
+                    input.addEventListener('input', saveProfileDraft);
+                    input.addEventListener('change', saveProfileDraft);
+                }
+            });
+
+            profileForm.addEventListener('submit', clearProfileDraft);
+        }
+
+        @if ($errors->any() || session('keep_editing'))
+            restoreProfileDraft();
+            toggleEditMode(true);
+        @else
+            clearProfileDraft();
+        @endif
+    });
 </script>
 @endpush

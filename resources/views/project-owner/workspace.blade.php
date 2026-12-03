@@ -15,6 +15,14 @@
             Belum ada proyek yang disetujui admin. Workspace aktif setelah proyekmu berstatus approved.
         </div>
     @else
+        @php
+            $assigneeOptions = collect($teamMembers->pluck('user'))
+                ->when($project->owner, fn ($c) => $c->prepend($project->owner))
+                ->filter()
+                ->unique('id')
+                ->values();
+        @endphp
+
         <nav aria-label="Pilih proyek" class="mb-4 flex flex-wrap gap-2">
             @foreach ($projects as $option)
                 <a href="{{ route('project-owner.workspace', $option) }}" @class(['rounded-full px-3 py-1 text-xs font-semibold', 'bg-indigo-600 text-white' => $option->id === $project->id, 'bg-indigo-50 text-indigo-800' => $option->id !== $project->id])>{{ $option->name }}@if ($option->status === 'completed') (selesai)@endif</a>
@@ -37,7 +45,12 @@
                                 <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{{ $column['label'] }} ({{ $column['tasks']->count() }})</h3>
                                 <ul class="space-y-2">
                                     @forelse ($column['tasks'] as $task)
-                                        @include('project-owner._task-card', ['task' => $task, 'teamMembers' => $teamMembers, 'readonly' => $project->status === 'completed'])
+                                        @include('project-owner._task-card', [
+                                            'project' => $project,
+                                            'task' => $task,
+                                            'teamMembers' => $teamMembers,
+                                            'readonly' => $project->status === 'completed',
+                                        ])
                                     @empty
                                         <li class="text-xs text-slate-400">Kosong</li>
                                     @endforelse
@@ -75,10 +88,12 @@
                     <fieldset>
                         <legend class="mb-2 text-sm font-semibold">Tugaskan ke</legend>
                         <div class="flex flex-wrap gap-2">
-                            @forelse ($teamMembers as $member)
+                            @forelse ($assigneeOptions as $person)
                                 <label class="cursor-pointer">
-                                    <input type="checkbox" name="assignees[]" value="{{ $member->user_id }}" class="peer sr-only" @checked(in_array($member->user_id, old('assignees', [])))>
-                                    <span class="inline-block rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800 peer-checked:bg-indigo-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400">{{ $member->user->name }}</span>
+                                    <input type="checkbox" name="assignees[]" value="{{ $person->id }}" class="peer sr-only" @checked(in_array($person->id, old('assignees', [])))>
+                                    <span class="inline-block rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800 peer-checked:bg-indigo-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400">
+                                        {{ $person->name }}{{ $person->id === $project->owner_id ? ' (Owner)' : '' }}
+                                    </span>
                                 </label>
                             @empty
                                 <span class="text-xs text-slate-500">Belum ada anggota. Terima pelamar dulu di menu Pelamar.</span>
@@ -119,6 +134,9 @@
             </aside>
         </div>
 
-        @include('partials.team-feedback', ['project' => $project, 'others' => $teamMembers->pluck('user')->filter()->values()])
+        @include('partials.team-feedback', [
+            'project' => $project,
+            'others' => $teamMembers->pluck('user')->filter()->reject(fn ($u) => $u->id === Auth::id())->unique('id')->values(),
+        ])
     @endif
 @endsection

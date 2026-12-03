@@ -100,6 +100,8 @@
             @php
                 $isMatched = $project->skills->pluck('id')->intersect($userSkillIds ?? collect())->isNotEmpty();
                 $skillNames = $project->skills->pluck('name')->implode(', ');
+                $alreadyApplied = in_array($project->id, $appliedProjectIds ?? [], true);
+                $isFull = ($project->team_members_count ?? 0) >= ($project->max_members ?? 0);
             @endphp
 
             <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
@@ -121,10 +123,22 @@
                             Skill: {{ $skillNames }}.
                         @endif
                     </p>
+
+                    @if ($project->end_date)
+                        <p class="text-xs text-slate-500 mt-1">
+                            Berakhir: <span class="font-medium text-slate-700">{{ \Carbon\Carbon::parse($project->end_date)->translatedFormat('d M Y') }}</span>
+                        </p>
+                    @endif
                 </div>
 
                 <div class="mt-6">
-                    @if ($hasActiveProject ?? false)
+                    @if ($alreadyApplied)
+                        <button type="button" disabled
+                            class="py-2 px-5 bg-slate-100 border border-slate-200 text-slate-500 font-medium rounded-xl text-sm cursor-not-allowed"
+                            title="Kamu sudah melamar proyek ini">
+                            Sudah dilamar
+                        </button>
+                    @elseif ($hasActiveProject ?? false)
                         <button type="button" disabled
                             class="py-2 px-5 bg-slate-200 text-slate-500 font-medium rounded-xl text-sm cursor-not-allowed"
                             title="Selesaikan proyek aktifmu terlebih dahulu">
@@ -135,6 +149,12 @@
                             class="inline-block py-2 px-5 bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 font-medium rounded-xl text-sm transition">
                             Lengkapi CV untuk Apply
                         </a>
+                    @elseif ($isFull)
+                        <button type="button" disabled
+                            class="py-2 px-5 bg-slate-200 text-slate-500 font-medium rounded-xl text-sm cursor-not-allowed"
+                            title="Kuota anggota proyek sudah penuh">
+                            Kuota sudah penuh
+                        </button>
                     @else
                         <button type="button"
                             data-title="{{ $project->name }}"

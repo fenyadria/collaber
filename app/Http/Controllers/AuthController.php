@@ -26,7 +26,7 @@ class AuthController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
-        $user = DB::transaction(function () use ($validated) {
+        DB::transaction(function () use ($validated) {
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -42,13 +42,10 @@ class AuthController extends Controller
             return $user;
         });
 
-        Auth::login($user);
-        $request->session()->regenerate();
-
-        return match ($user->role) {
-            'project_owner' => redirect()->route('project-owner.dashboard'),
-            default => redirect()->route('mahasiswa.dashboard'),
-        };
+        return redirect()
+            ->route('login')
+            ->with('success', 'Registrasi berhasil! Silakan masuk menggunakan akun yang baru dibuat.')
+            ->withInput($request->only('email'));
     }
 
     public function showLogin(): View

@@ -24,10 +24,11 @@ Route::middleware(['auth', 'role:mahasiswa'])->prefix('mahasiswa')->name('mahasi
     Route::post('/cari-proyek/{project}/apply', 'applyProyek')->name('cari-proyek.apply');
 
     Route::get('/lamaran-saya', 'lamaranSaya')->name('lamaran-saya');
+    Route::delete('/lamaran-saya/{application}', 'batalkanLamaran')->name('lamaran-saya.destroy');
 
-    Route::get('/tim-saya', [MahasiswaController::class, 'timSaya'])->name('tim-saya');
-    Route::patch('/tim-saya/tasks/{task}/status', [MahasiswaController::class, 'updateTaskStatus'])->name('tim-saya.tasks.status');
-    Route::post('/tim-saya/tasks/{task}/submission', [MahasiswaController::class, 'uploadTaskSubmission'])->name('tim-saya.tasks.submission');
+    Route::get('/tim-saya/{project?}', 'timSaya')->name('tim-saya');
+    Route::patch('/tim-saya/tasks/{task}/status', 'updateTaskStatus')->name('tim-saya.tasks.status');
+    Route::post('/tim-saya/tasks/{task}/submission', 'uploadTaskSubmission')->name('tim-saya.tasks.submission');
 
     Route::get('/profil-skill', 'profilSkill')->name('profil-skill');
     Route::put('/profil-skill', 'updateProfil')->name('profil-skill.update');
@@ -36,7 +37,7 @@ Route::middleware(['auth', 'role:mahasiswa'])->prefix('mahasiswa')->name('mahasi
     Route::patch('/profil-skill/skills/{skill}', 'updateSkill')->name('profil-skill.skills.update');
     Route::delete('/profil-skill/skills/{skill}', 'detachSkill')->name('profil-skill.skills.destroy');
 
-    Route::get('/profil-skill/cv', [MahasiswaController::class, 'lihatCv'])->name('profil-skill.cv');
+    Route::get('/profil-skill/cv', 'lihatCv')->name('profil-skill.cv');
 });
 
 Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->controller(AdminController::class)->group(function () {

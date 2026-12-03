@@ -9,6 +9,7 @@ use App\Models\ProjectTask;
 use App\Models\Review;
 use App\Models\Skill;
 use App\Models\TeamMember;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -187,13 +188,23 @@ class ProjectOwnerController extends Controller
             ->latest()
             ->get();
 
+        $applicantIds = $applications->pluck('user_id')->unique()->values();
+
+        $activeMemberIds = TeamMember::query()
+            ->whereIn('user_id', $applicantIds)
+            ->whereHas('project', fn ($q) => $q->where('status', '!=', 'completed'))
+            ->pluck('user_id')
+            ->unique()
+            ->all();
+
         return view('project-owner.pelamar', [
             'user' => Auth::user(),
             'applications' => $applications,
             'projectOptions' => $projectOptions,
             'projectId' => $projectId,
             'status' => $status,
-            'ratings' => $this->ratingsFor($applications->pluck('user_id')),
+            'ratings' => $this->ratingsFor($applicantIds),
+            'activeMemberIds' => $activeMemberIds,
         ]);
     }
 
@@ -276,7 +287,7 @@ class ProjectOwnerController extends Controller
 
         if ($project) {
             $project = Project::query()
-                ->with(['teamMembers.user', 'tasks.assignees'])
+                ->with(['owner', 'teamMembers.user', 'tasks.assignees'])
                 ->findOrFail($project->id);
         }
 
@@ -306,19 +317,19 @@ class ProjectOwnerController extends Controller
 
         abort_unless($project->status === 'approved', 404);
 
-        $memberIds = $project->teamMembers()->pluck('user_id')->all();
+        $allowedAssigneeIds = $this->allowedAssigneeIds($project);
+        [$deadlineRules, $deadlineMessages] = $this->taskDeadlineRules($project, true);
 
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:2000'],
-            'deadline' => ['nullable', 'date', 'after_or_equal:today'],
+            'deadline' => $deadlineRules,
             'assignees' => ['nullable', 'array'],
-            'assignees.*' => ['integer', Rule::in($memberIds)],
-        ], [
+            'assignees.*' => ['integer', Rule::in($allowedAssigneeIds)],
+        ], array_merge([
             'title.required' => 'Judul tugas wajib diisi.',
-            'deadline.after_or_equal' => 'Tenggat tugas tidak boleh sebelum hari ini.',
-            'assignees.*.in' => 'Tugas hanya dapat diberikan kepada anggota tim.',
-        ]);
+            'assignees.*.in' => 'Tugas hanya dapat diberikan kepada anggota tim atau project owner.',
+        ], $deadlineMessages));
 
         $task = $project->tasks()->create([
             'title' => $validated['title'],
@@ -365,20 +376,23 @@ class ProjectOwnerController extends Controller
             return back()->with('error', $message);
         }
 
+        if ($task->status === 'done') {
+            return back()->with('error', 'Tugas yang sudah berstatus Selesai (Done) tidak dapat diubah.');
+        }
 
-
-        $memberIds = $project->teamMembers()->pluck('user_id')->all();
+        $allowedAssigneeIds = $this->allowedAssigneeIds($project);
+        [$deadlineRules, $deadlineMessages] = $this->taskDeadlineRules($project, false);
 
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:2000'],
-            'deadline' => ['nullable', 'date'],
+            'deadline' => $deadlineRules,
             'assignees' => ['nullable', 'array'],
-            'assignees.*' => ['integer', Rule::in($memberIds)],
-        ], [
+            'assignees.*' => ['integer', Rule::in($allowedAssigneeIds)],
+        ], array_merge([
             'title.required' => 'Judul tugas wajib diisi.',
-            'assignees.*.in' => 'Tugas hanya dapat diberikan kepada anggota tim.',
-        ]);
+            'assignees.*.in' => 'Tugas hanya dapat diberikan kepada anggota tim atau project owner.',
+        ], $deadlineMessages));
 
         $task->update([
             'title' => $validated['title'],
@@ -399,7 +413,13 @@ class ProjectOwnerController extends Controller
             return back()->with('error', $message);
         }
 
+        if ($task->assignees->isEmpty()) {
+            return back()->with('error', 'Tugas ini belum memiliki PIC. Tentukan PIC terlebih dahulu sebelum mengubah status.');
+        }
 
+        if (! $this->canExecuteTaskAction($task, (int) Auth::id())) {
+            return back()->with('error', 'Hanya PIC tugas ini yang dapat memindahkan status tugas.');
+        }
 
         $validated = $request->validate([
             'status' => ['required', Rule::in(['todo', 'in_progress', 'done'])],
@@ -411,7 +431,7 @@ class ProjectOwnerController extends Controller
     }
 
     /**
-     * Owner juga ikut mengerjakan: bisa mengunggah atau mengganti hasil kerja sebuah tugas.
+     * Owner mengunggah hasil kerja sebuah tugas selama belum berstatus done dan belum ada submission.
      */
     public function uploadTaskSubmission(Request $request, ProjectTask $task): RedirectResponse
     {
@@ -421,16 +441,22 @@ class ProjectOwnerController extends Controller
             return back()->with('error', $message);
         }
 
+        if ($task->assignees->isEmpty()) {
+            return back()->with('error', 'Tugas ini belum memiliki PIC. Tentukan PIC terlebih dahulu sebelum mengunggah hasil kerja.');
+        }
 
+        if (! $this->canExecuteTaskAction($task, (int) Auth::id())) {
+            return back()->with('error', 'Hanya PIC tugas ini yang dapat mengunggah hasil kerja.');
+        }
+
+        if ($task->status === 'done' || filled($task->submission_path)) {
+            return back()->with('error', 'Hasil kerja yang sudah dikumpulkan tidak dapat diganti di sini.');
+        }
 
         $validated = $request->validate([
             'submission' => ['required', 'file', 'mimes:pdf,zip,png,jpg,jpeg,webp,doc,docx', 'max:10240'],
             'submission_note' => ['nullable', 'string', 'max:255'],
         ]);
-
-        if ($task->submission_path) {
-            Storage::disk('public')->delete($task->submission_path);
-        }
 
         $task->update([
             'submission_path' => $request->file('submission')->store('task-submissions', 'public'),
@@ -448,7 +474,9 @@ class ProjectOwnerController extends Controller
             return back()->with('error', $message);
         }
 
-
+        if ($task->status === 'done') {
+            return back()->with('error', 'Tugas yang sudah berstatus Done tidak dapat diubah atau dihapus.');
+        }
 
         $projectId = $task->project_id;
 
@@ -459,6 +487,54 @@ class ProjectOwnerController extends Controller
         $task->delete();
 
         return redirect()->route('project-owner.workspace', $projectId)->with('success', 'Tugas dihapus.');
+    }
+
+    /**
+     * Boleh memindah status / unggah hasil hanya jika tugas sudah memiliki PIC
+     * dan pengguna yang login terdaftar sebagai salah satu PIC tugas.
+     */
+    private function canExecuteTaskAction(ProjectTask $task, int $userId): bool
+    {
+        return $task->assignees->contains('id', $userId);
+    }
+
+    /**
+     * Aturan validasi tenggat tugas agar tidak melewati tenggat proyek.
+     *
+     * @return array{0: array<int, string>, 1: array<string, string>}
+     */
+    private function taskDeadlineRules(Project $project, bool $requireAfterOrEqualToday): array
+    {
+        $rules = ['nullable', 'date'];
+        $messages = [];
+
+        if ($requireAfterOrEqualToday) {
+            $rules[] = 'after_or_equal:today';
+            $messages['deadline.after_or_equal'] = 'Tenggat tugas tidak boleh sebelum hari ini.';
+        }
+
+        if ($project->deadline) {
+            $projectDeadline = Carbon::parse($project->deadline);
+            $rules[] = 'before_or_equal:' . $projectDeadline->toDateString();
+            $messages['deadline.before_or_equal'] = 'Tenggat tugas tidak boleh melewati tenggat proyek (' . $projectDeadline->translatedFormat('d M Y') . ').';
+        }
+
+        return [$rules, $messages];
+    }
+
+    /**
+     * ID pengguna yang boleh ditugaskan pada proyek: anggota tim + project owner.
+     *
+     * @return array<int, int>
+     */
+    private function allowedAssigneeIds(Project $project): array
+    {
+        return collect($project->teamMembers()->pluck('user_id'))
+            ->push($project->owner_id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
     }
 
     /**
